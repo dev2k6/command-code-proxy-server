@@ -254,20 +254,28 @@ func (p *Proxy) StreamResponse(w http.ResponseWriter, r *http.Request, ccResp *h
 	w.Header().Set("Connection", "keep-alive")
 	w.WriteHeader(http.StatusOK)
 
-	scanner := bufio.NewScanner(ccResp.Body)
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	reader := bufio.NewReaderSize(ccResp.Body, 64*1024)
 	sentRole := false
 	toolCallIndex := 0
 	toolCallIndexes := map[string]int{}
 
-	for scanner.Scan() {
+	for {
 		select {
 		case <-r.Context().Done():
 			return
 		default:
 		}
 
-		line := strings.TrimSpace(scanner.Text())
+		rawLine, readErr := reader.ReadString('\n')
+		if readErr != nil && readErr != io.EOF {
+			log.Printf("[ERROR] Scanner error: %v", readErr)
+			break
+		}
+		if readErr == io.EOF && rawLine == "" {
+			break
+		}
+
+		line := strings.TrimSpace(rawLine)
 		if line == "" {
 			continue
 		}
@@ -425,9 +433,6 @@ func (p *Proxy) StreamResponse(w http.ResponseWriter, r *http.Request, ccResp *h
 		}
 	}
 
-	if err := scanner.Err(); err != nil && err != io.EOF {
-		log.Printf("[ERROR] Scanner error: %v", err)
-	}
 }
 
 // WriteSSE writes a Server-Sent Event
@@ -439,8 +444,7 @@ func (p *Proxy) WriteSSE(w io.Writer, flusher http.Flusher, resp api.OpenAIChatR
 
 // NonStreamResponse handles non-streaming response
 func (p *Proxy) NonStreamResponse(w http.ResponseWriter, ccResp *http.Response, requestID, model string, created int64) {
-	scanner := bufio.NewScanner(ccResp.Body)
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	reader := bufio.NewReaderSize(ccResp.Body, 64*1024)
 
 	var content strings.Builder
 	var inputTokens, outputTokens int
@@ -449,8 +453,17 @@ func (p *Proxy) NonStreamResponse(w http.ResponseWriter, ccResp *http.Response, 
 	toolCallByID := map[string]int{}
 	toolInputBuffers := map[string]*strings.Builder{}
 
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	for {
+		rawLine, readErr := reader.ReadString('\n')
+		if readErr != nil && readErr != io.EOF {
+			log.Printf("[ERROR] Scanner error: %v", readErr)
+			break
+		}
+		if readErr == io.EOF && rawLine == "" {
+			break
+		}
+
+		line := strings.TrimSpace(rawLine)
 		if line == "" {
 			continue
 		}
